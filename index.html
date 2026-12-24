@@ -16,13 +16,40 @@
   <body>
     <header>
       <div class="brand">Quiet Practice</div>
-      <label class="g"
-        >Size <input id="size" type="range" min="1" max="100" value="4" />
-        <span id="sv">4</span></label
-      >
-      <label class="g"
-        >Opacity <input id="op" type="range" min="5" max="100" value="90"
-      /></label>
+      <div id="params">
+        <label class="g"
+          >Size
+          <input
+            id="sizebar"
+            type="range"
+            min="0"
+            max="1000"
+            aria-label="Brush size"
+          /><input
+            hidden
+            id="size"
+            type="range"
+            min="1"
+            max="4000"
+            value="16"
+          />
+          <span id="sv">16</span></label
+        >
+        <label class="g"
+          >Opacity
+          <input id="op" type="range" min="5" max="100" value="90" /><output
+            id="opv"
+            >90%</output
+          ></label
+        >
+        <label class="g"
+          >Flow
+          <input id="flow" type="range" min="1" max="100" value="100" /><output
+            id="flowv"
+            >100%</output
+          ></label
+        >
+      </div>
       <div class="g" id="actions">
         <button id="undo">Undo</button>
         <button id="redo">Redo</button>
@@ -30,6 +57,8 @@
         <button id="gridbtn" aria-pressed="false">Grid</button>
         <button id="save">Save PNG</button>
         <button id="dockbtn" aria-pressed="true">Colors</button>
+        <button id="focusbtn" aria-pressed="false">Focus</button>
+        <button id="streakbtn">Streak</button>
         <button id="themebtn">Dark mode</button>
         <button id="keysbtn">Options</button>
       </div>
@@ -45,6 +74,7 @@
         <output id="clock">05:00</output>
         <button id="startbtn">Start</button>
         <button id="resetbtn">Reset</button>
+        <button id="sessionbtn">Session</button>
       </div>
     </header>
     <aside id="rail">
@@ -52,14 +82,17 @@
         <button id="brushbtn" aria-label="Brush"></button>
         <button data-b="borracha">Eraser</button>
         <button data-b="contagotas">Eyedropper</button>
+        <button id="wheelbtn" aria-label="Color wheel"><span></span></button>
       </div>
     </aside>
     <div id="brushmenu" hidden>
       <div id="types">
-        <button data-b="lapis" aria-pressed="true">Pencil</button>
-        <button data-b="caneta">Pen</button>
-        <button data-b="marcador">Marker</button>
+        <button data-b="redondo">Hard Round</button>
+        <button data-b="caneta">G-Pen</button>
+        <button data-b="macio">Soft Round</button>
+        <button data-b="mapa">Mapping Pen</button>
         <button data-b="spray">Airbrush</button>
+        <button data-b="marcador">Marker</button>
       </div>
       <label data-o="hardness"
         >Hardness <output></output><input type="range" min="0" max="100"
@@ -67,16 +100,35 @@
       <label data-o="smoothing"
         >Smoothing <output></output><input type="range" min="0" max="100"
       /></label>
-      <label data-o="grain"
-        >Grain <output></output><input type="range" min="0" max="100"
-      /></label>
       <label data-o="taper"
         >Taper <output></output><input type="range" min="0" max="100"
       /></label>
     </div>
     <main>
       <section>
+        <div id="viewbar">
+          <button data-layer="sketch">Sketch</button
+          ><button data-layer="ink">Ink</button>
+          <button
+            id="hideother"
+            aria-pressed="false"
+            title="Hide the other layer"
+          >
+            Solo</button
+          ><i></i> <button data-cam="out" title="Zoom out">−</button
+          ><button data-cam="in" title="Zoom in">+</button>
+          <button data-cam="left" title="Rotate left">⟲</button
+          ><button data-cam="right" title="Rotate right">⟳</button>
+          <button data-cam="mirror">Mirror</button
+          ><button data-cam="reset">Reset view</button>
+        </div>
         <div class="sheet">
+          <canvas
+            id="other"
+            width="1600"
+            height="1200"
+            aria-hidden="true"
+          ></canvas>
           <canvas
             id="draw"
             width="1600"
@@ -111,6 +163,7 @@
           </div>
           <p>or drop an image, paste with Ctrl+V, or</p>
           <button class="pick">Choose from computer</button>
+          <button class="pickfolder">Use my folder</button>
           <p id="status" role="status"></p>
         </div>
         <div id="view">
@@ -135,8 +188,10 @@
             <option value="natureza">Still life</option>
             <option value="animais">Animals</option>
             <option value="arquitetura">Architecture</option>
+            <option value="local" disabled>My folder</option>
           </select>
           <button class="pick">Change image</button>
+          <button class="pickfolder">Folder</button>
           <button id="flip" aria-pressed="false">Mirror</button>
           <button id="gray" aria-pressed="false">Black and white</button>
           <button id="fit">Fit</button>
@@ -179,6 +234,13 @@
       </div>
       <div id="sizer" title="Drag to resize"></div>
     </aside>
+    <input id="folder" type="file" webkitdirectory multiple hidden />
+    <dialog id="calendar">
+      <h2 id="streaktext"></h2>
+      <p>Last five weeks, Sunday to Saturday.</p>
+      <div id="cells"></div>
+      <div class="row"><span></span><button id="calclose">Close</button></div>
+    </dialog>
     <dialog id="keys">
       <h2>Options</h2>
       <div id="opttabs">
@@ -190,6 +252,13 @@
           >Clear the canvas when time runs out
           <input id="autoclear" type="checkbox"
         /></label>
+        <label class="row"
+          >Guided session
+          <select id="plan">
+            <option value="quick">5×30s, 3×1m, 1×5m</option>
+            <option value="classic" selected>10×30s, 5×1m, 1×10m</option>
+          </select></label
+        >
       </div>
       <div id="tab-atalhos" hidden>
         <p>Click a shortcut and press the new key. Esc cancels.</p>

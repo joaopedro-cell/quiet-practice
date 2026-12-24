@@ -4,13 +4,15 @@ const cv = $("draw"),
   c = cv.getContext("2d", { willReadFrequently: true }),
   st = $("stroke"),
   s = st.getContext("2d");
-let brush = "lapis",
+let brush = "redondo",
   last = null,
   pid = null,
   undo = [],
   redo = [];
 const sizes = {
-  lapis: 4,
+  redondo: 16,
+  macio: 60,
+  mapa: 4,
   caneta: 8,
   marcador: 30,
   spray: 40,
@@ -50,57 +52,53 @@ $("size").oninput = (e) => ($("sv").textContent = e.target.value);
   b.setAttribute("aria-label", "Color " + h);
   b.onclick = () => {
     setColor(h);
-    if (brush === "borracha") pick("lapis");
+    if (brush === "borracha") pick("redondo");
   };
   $("colors").append(b);
 });
 
 /* ===== Desenho dos traços ===== */
+let penPressure = 0.1;
 const pos = (e) => {
-  const r = cv.getBoundingClientRect();
+  let p = 1;
+  if (e.pointerType === "pen") {
+    if (e.pressure > 0) penPressure = e.pressure * 1.6;
+    p = penPressure;
+  }
   return {
-    x: ((e.clientX - r.left) * 1600) / r.width,
-    y: ((e.clientY - r.top) * 1200) / r.height,
-    p: e.pointerType === "pen" && e.pressure ? e.pressure * 1.6 : 1,
+    ...toCanvas(e),
+    p,
   };
 };
 /* ===== Motor de pincéis (carimbos) ===== */
 const opts = {
-  lapis: { hardness: 80, smoothing: 20, grain: 60, taper: 30 },
-  caneta: { hardness: 95, smoothing: 45, taper: 50 },
-  marcador: { hardness: 90, smoothing: 30 },
+  caneta: { hardness: 96, smoothing: 45, taper: 70 }, // G-Pen
+  redondo: { hardness: 100, smoothing: 10, taper: 0 },
+  macio: { hardness: 0, smoothing: 10, taper: 0 },
+  mapa: { hardness: 98, smoothing: 55, taper: 90 },
   spray: { hardness: 0, smoothing: 10 },
+  marcador: { hardness: 90, smoothing: 30 },
   borracha: { hardness: 80 },
 };
 const makeCanvas = (w, h) =>
   Object.assign(document.createElement("canvas"), { width: w, height: h });
 const raw = makeCanvas(1600, 1200); // traço antes da textura
 const rx = raw.getContext("2d");
-const tip = makeCanvas(128, 128);
-const grain = makeCanvas(256, 256); // textura do papel
-{
-  const g = grain.getContext("2d");
-  for (let y = 0; y < 256; y += 2) {
-    for (let x = 0; x < 256; x += 2) {
-      g.fillStyle = `rgb(0 0 0 / ${Math.random() ** 1.5})`;
-      g.fillRect(x, y, 2, 2);
-    }
-  }
-}
+const tip = makeCanvas(256, 256);
 
 function makeTip() {
   const t = tip.getContext("2d");
   const hard = Math.min(0.98, (opts[brush].hardness ?? 80) / 100);
   const color = $("color").value;
-  t.clearRect(0, 0, 128, 128);
-  const g = t.createRadialGradient(64, 64, 0, 64, 64, 64);
+  t.clearRect(0, 0, 256, 256);
+  const g = t.createRadialGradient(128, 128, 0, 128, 128, 128);
   g.addColorStop(0, color);
   g.addColorStop(hard, color);
   // queda suave na borda
   g.addColorStop((1 + hard) / 2, color + "80");
   g.addColorStop(1, color + "00");
   t.fillStyle = g;
-  t.fillRect(0, 0, 128, 128);
+  t.fillRect(0, 0, 256, 256);
 }
 
 function dab(x, y, width) {
@@ -111,7 +109,8 @@ function dab(x, y, width) {
     t.globalCompositeOperation = "destination-out";
     t.globalAlpha = $("op").value / 100;
   } else if (brush === "spray") t.globalAlpha = 0.06;
-  else if (brush === "lapis") t.globalAlpha = 0.45;
+  else if (brush === "macio") t.globalAlpha = 0.14;
+  t.globalAlpha *= $("flow").value / 100;
   t.translate(x, y);
   if (brush === "marcador") {
     // ponta chanfrada
@@ -148,13 +147,6 @@ function renderStroke() {
   if (brush === "borracha") return;
   s.clearRect(0, 0, 1600, 1200);
   s.drawImage(raw, 0, 0);
-  if (brush !== "lapis") return;
-  s.save();
-  s.globalCompositeOperation = "destination-out";
-  s.globalAlpha = opts.lapis.grain / 100;
-  s.fillStyle = s.createPattern(grain, "repeat");
-  s.fillRect(0, 0, 1600, 1200);
-  s.restore();
 }
 
 function addPoint(point) {
@@ -163,7 +155,7 @@ function addPoint(point) {
   const next = {
     x: smooth.x + (point.x - smooth.x) * follow,
     y: smooth.y + (point.y - smooth.y) * follow,
-    p: point.p,
+    p: smooth.p + (point.p - smooth.p) * 0.5,
   };
   const speed = Math.min(
     1,
@@ -184,7 +176,7 @@ cv.onpointerdown = (e) => {
   $("brushmenu").hidden = true;
   if (brush === "contagotas") {
     const p = pos(e);
-    eyedrop(cv, p.x, p.y);
+    eyedrop(flatten(), p.x, p.y);
     return;
   }
   if (pid !== null || e.button) return;
@@ -195,6 +187,7 @@ cv.onpointerdown = (e) => {
   redo = [];
   st.style.opacity = alpha();
   makeTip();
+  penPressure = 0.1;
   prev = mid = smooth = pos(e);
   travelled = 0;
   speedWidth = 1;
@@ -318,8 +311,10 @@ $("fit").onclick = () => {
 /* ===== Atalhos de teclado ===== */
 // id da ação: [nome, tecla padrão, o que faz]
 const actions = {
-  lapis: ["Pencil", "b", () => pick("lapis")],
-  caneta: ["Pen", "p", () => pick("caneta")],
+  redondo: ["Hard Round", "b", () => pick("redondo")],
+  macio: ["Soft Round", "s", () => pick("macio")],
+  mapa: ["Mapping Pen", "n", () => pick("mapa")],
+  caneta: ["G-Pen", "p", () => pick("caneta")],
   marcador: ["Marker", "m", () => pick("marcador")],
   spray: ["Airbrush", "a", () => pick("spray")],
   borracha: ["Eraser", "e", () => pick("borracha")],
@@ -329,6 +324,7 @@ const actions = {
   anterior: ["Previous reference", ",", () => $("prev").click()],
   proxima: ["Next reference", ".", () => $("next").click()],
   desfazer: ["Undo", "ctrl+z", () => $("undo").click()],
+  limpar: ["Clear canvas", "delete", () => $("clear").click()],
   refazer: ["Redo", "ctrl+y", () => $("redo").click()],
 };
 const defaults = () =>
@@ -339,9 +335,13 @@ try {
 } catch {}
 let recording = null;
 
-function resize(n) {
-  $("size").value = +$("size").value + n;
+function resize(direction) {
+  const size = +$("size").value;
+  // passo proporcional: fino nos pincéis pequenos, rápido nos grandes
+  const step = Math.max(1, Math.round(size * 0.25));
+  $("size").value = size + Math.sign(direction) * step;
   $("sv").textContent = $("size").value;
+  syncSize();
 }
 
 // transforma o evento em texto, ex.: "ctrl+shift+z"
@@ -472,14 +472,14 @@ function setColor(hex) {
   hsv = [H, max ? (d / max) * 100 : 0, max * 100];
   $("color").value = hex;
   paintPicker();
-  if (brush === "borracha") pick("lapis");
+  if (brush === "borracha") pick("redondo");
 }
 
 function setHsv(h, s, v) {
   hsv = [h, s, v];
   $("color").value = toHex(rgb(h, s, v));
   paintPicker();
-  if (brush === "borracha") pick("lapis");
+  if (brush === "borracha") pick("redondo");
 }
 
 function marker(x, y) {
@@ -499,6 +499,7 @@ function paintPicker() {
   const [H, S, V] = hsv;
   const hex = $("color").value;
   $("colorbtn").style.background = hex;
+  $("wheelbtn").style.setProperty("--c", hex);
   $("hex").value = hex.toUpperCase();
   ranges.forEach((input, i) => {
     input.value = Math.round(hsv[i]);
@@ -544,6 +545,7 @@ function drawSquare() {
 }
 
 // triangle corners: pure hue (200,110), white (65,32), black (65,188)
+let layerHue = null;
 function drawTriangle() {
   const [H, S, V] = hsv;
   wx.clearRect(0, 0, 440, 440);
@@ -558,17 +560,20 @@ function drawTriangle() {
   wx.fill();
 
   const hue = rgb(H, 100, 100);
-  const lx = layer.getContext("2d");
-  const img = lx.createImageData(440, 440);
-  for (let y = 62; y < 378; y++) {
-    for (let x = 128; x < 402; x++) {
-      const p = triangle(x / 2, y / 2);
-      const i = (y * 440 + x) * 4;
-      for (let n = 0; n < 3; n++) img.data[i + n] = p.h * hue[n] + p.w * 255;
-      img.data[i + 3] = 255;
+  if (layerHue !== H) {
+    layerHue = H;
+    const lx = layer.getContext("2d");
+    const img = lx.createImageData(440, 440);
+    for (let y = 62; y < 378; y++) {
+      for (let x = 128; x < 402; x++) {
+        const p = triangle(x / 2, y / 2);
+        const i = (y * 440 + x) * 4;
+        for (let n = 0; n < 3; n++) img.data[i + n] = p.h * hue[n] + p.w * 255;
+        img.data[i + 3] = 255;
+      }
     }
+    lx.putImageData(img, 0, 0);
   }
-  lx.putImageData(img, 0, 0);
   wx.save();
   wx.beginPath();
   wx.moveTo(400, 220);
@@ -655,7 +660,7 @@ $("hex").onchange = (e) => {
 setColor($("color").value);
 
 /* ===== Conta-gotas ===== */
-let previousBrush = "lapis";
+let previousBrush = "redondo";
 function eyedrop(source, x, y) {
   const one = document.createElement("canvas");
   one.width = one.height = 1;
@@ -672,7 +677,7 @@ function eyedrop(source, x, y) {
     return;
   }
   if (altHeld) altPicked = true;
-  else pick(back === "borracha" ? "lapis" : back);
+  else pick(back === "borracha" ? "redondo" : back);
 }
 
 /* ===== Contorno do pincel ===== */
@@ -727,12 +732,16 @@ split.onkeydown = (e) => {
 
 /* ===== Ícones ===== */
 const icons = {
-  lapis: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4",
+  redondo: "M12 5a7 7 0 100 14 7 7 0 000-14zM12 9a3 3 0 100 6 3 3 0 000-6z",
+  macio:
+    "M12 3v2M12 19v2M3 12h2M19 12h2M6 6l1 1M17 17l1 1M6 18l1-1M17 7l1-1M12 8a4 4 0 100 8 4 4 0 000-8z",
+  mapa: "M12 3l3 11-3 7-3-7zM12 3v12",
   caneta: "M12 3l7 9-4 8H9l-4-8zM12 3v9M12 12v.1",
   marcador: "M9 14l-3 4v2h5l2-2M9 14l8-10 4 4-8 10zM3 22h18",
   spray: "M7 10h8v11H7zM9 10V6h4v4M17 5h.1M20 3h.1M20 8h.1M17 9h.1",
   borracha: "M4 15L14 5l6 6-9 9H8zM9 10l6 6M11 20h10",
-  contagotas: "M14 6l4 4M16 8L6 18l-3 3 1-4L14 7M14 4l2-2 6 6-2 2-2-1-3-3z",
+  contagotas:
+    "M13 7l4 4M15 9l3.5-3.5a2.1 2.1 0 00-3-3L12 6M11 5l8 8M14 9l-9 9-2 3 1-1 3-1 9-9",
   undo: "M9 6L4 11l5 5M4 11h10a6 6 0 010 12",
   redo: "M15 6l5 5-5 5M20 11H10a6 6 0 000 12",
   clear: "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14",
@@ -752,7 +761,7 @@ function releaseAlt() {
   if (!altHeld) return;
   altHeld = false;
   // se pegou uma cor enquanto usava a borracha, volta para o lápis
-  pick(altPicked && previousBrush === "borracha" ? "lapis" : previousBrush);
+  pick(altPicked && previousBrush === "borracha" ? "redondo" : previousBrush);
   updateCursor();
 }
 
@@ -1015,6 +1024,7 @@ async function accept(item, name) {
 }
 
 async function findNext(name) {
+  if (name === "local") return localRefs[localIndex++ % localRefs.length];
   let tries = 0;
   for (let round = 0; round < 6 && tries < 80; round++) {
     if (name !== category) return null;
@@ -1113,6 +1123,7 @@ $("startbtn").onclick = () => {
     if (remaining) return;
     stopClock();
     $("clock").classList.add("done");
+    if (session) return advanceSession();
     // troca a imagem e reinicia o tempo
     if (!category && refs.length < 2) return;
     if ($("autoclear").checked) $("clear").click(); // Desfazer recupera
@@ -1194,14 +1205,15 @@ placeDock(...(saved || [72, innerHeight - 240]));
 setShape(shape);
 
 /* ===== Submenu de pincéis ===== */
-const painters = ["lapis", "caneta", "marcador", "spray"];
-let lastBrush = "lapis";
+const painters = ["redondo", "caneta", "macio", "mapa", "spray", "marcador"];
+let lastBrush = "redondo";
 try {
   const data = JSON.parse(store("brushes")) || {};
-  for (const id in data) Object.assign(opts[id], data[id]);
+  for (const id in data) if (opts[id]) Object.assign(opts[id], data[id]);
 } catch {}
 
 function syncBrush() {
+  syncSize();
   if (painters.includes(brush)) lastBrush = brush;
   const svg = document.querySelector(`[data-b="${lastBrush}"] svg`);
   $("brushbtn").replaceChildren(svg.cloneNode(true));
@@ -1285,3 +1297,390 @@ function minimizeDock(small) {
 }
 $("min").onclick = () => minimizeDock(!dock.classList.contains("min"));
 minimizeDock(store("cor-min") === "1");
+
+/* ===== Atalho para a roda de cores na barra lateral ===== */
+$("wheelbtn").onclick = () => {
+  const closed = $("dock").hidden || dock.classList.contains("min");
+  showDock(closed);
+  if (closed) minimizeDock(false);
+};
+
+/* ===== Ícone do conta-gotas ===== */
+document.querySelector('[data-b="contagotas"] svg').innerHTML =
+  '<path d="M4 20v-3l9-9 3 3-9 9zM4 20l-1.5 1.5"/>' +
+  '<path style="fill: currentColor" d="M11 6l1.5-1.5 1.5 1.5 2.500-2.500a2.830 2.830 0 014 4L18 10l1.5 1.5L18 13z"/>';
+
+/* ===== Rodinha do mouse muda o tamanho do pincel ===== */
+cv.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    if (!e.deltaY) return;
+    resize(-e.deltaY);
+    updateCursor();
+  },
+  { passive: false },
+);
+
+/* ===== Sem menu do botão direito ===== */
+addEventListener("contextmenu", (e) => {
+  if (!e.target.closest('input[type="text"]')) e.preventDefault();
+});
+// se o sistema interromper o ponteiro, o traço é finalizado
+cv.addEventListener("lostpointercapture", (e) => cv.onpointerup(e));
+
+/* ===== Botão de apagar tudo com texto ===== */
+$("clear").insertAdjacentHTML("beforeend", "<span>Clear all</span>");
+
+/* ===== Slider de tamanho em escala exponencial (1 a 4000) ===== */
+function syncSize() {
+  $("sizebar").value = (Math.log($("size").value) / Math.log(4000)) * 1000;
+}
+$("sizebar").oninput = (e) => {
+  $("size").value = Math.round(4000 ** (e.target.value / 1000));
+  $("size").dispatchEvent(new Event("input"));
+};
+syncSize();
+
+/* ===== Opacidade e fluxo em porcentagem ===== */
+function showPercent(id) {
+  const value = $(id).value;
+  $(id + "v").textContent = value + "%";
+  if (id === "flow") {
+    $(id).style.setProperty(
+      "--track",
+      `linear-gradient(to right, var(--ink) ${value}%, var(--hover) ${value}%)`,
+    );
+  }
+}
+["op", "flow"].forEach((id) => {
+  $(id).addEventListener("input", () => showPercent(id));
+  showPercent(id);
+});
+
+/* ===== Zoom, giro e espelho da tela ===== */
+const sheet = cv.parentElement;
+const paint = cv.closest("section");
+const cam = { z: 1, x: 0, y: 0, a: 0, flip: 1 };
+let spaceHeld = false;
+let panFrom = null;
+
+function applyCam() {
+  sheet.style.transform = `translate(${cam.x}px,${cam.y}px) rotate(${cam.a}deg) scale(${cam.z * cam.flip},${cam.z})`;
+}
+// converte o ponto da tela do navegador para o desenho
+function toCanvas(e) {
+  const box = sheet.getBoundingClientRect();
+  const dx = e.clientX - (box.left + box.width / 2);
+  const dy = e.clientY - (box.top + box.height / 2);
+  const rad = (-cam.a * Math.PI) / 180;
+  const x = (dx * Math.cos(rad) - dy * Math.sin(rad)) / (cam.z * cam.flip);
+  const y = (dx * Math.sin(rad) + dy * Math.cos(rad)) / cam.z;
+  return {
+    x: (x / sheet.offsetWidth + 0.5) * 1600,
+    y: (y / sheet.offsetHeight + 0.5) * 1200,
+  };
+}
+const camActions = {
+  in: () => (cam.z = Math.min(8, cam.z * 1.25)),
+  out: () => (cam.z = Math.max(0.25, cam.z / 1.25)),
+  left: () => (cam.a -= 15),
+  right: () => (cam.a += 15),
+  mirror: () => {
+    cam.flip *= -1;
+    cam.a *= -1;
+    cam.x *= -1;
+  },
+  reset: () => Object.assign(cam, { z: 1, x: 0, y: 0, a: 0, flip: 1 }),
+};
+function camDo(name) {
+  camActions[name]();
+  applyCam();
+}
+paint.addEventListener(
+  "wheel",
+  (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    camDo(e.deltaY < 0 ? "in" : "out");
+  },
+  { passive: false, capture: true },
+);
+paint.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (!(spaceHeld || e.button === 1) || e.target.closest("#viewbar")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    panFrom = { x: e.clientX - cam.x, y: e.clientY - cam.y };
+    paint.setPointerCapture(e.pointerId);
+  },
+  true,
+);
+paint.addEventListener("pointermove", (e) => {
+  if (!panFrom) return;
+  cam.x = e.clientX - panFrom.x;
+  cam.y = e.clientY - panFrom.y;
+  applyCam();
+});
+paint.addEventListener("pointerup", () => (panFrom = null));
+addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || e.target.matches("input, select")) return;
+  e.preventDefault();
+  spaceHeld = true;
+});
+addEventListener("keyup", (e) => {
+  if (e.code === "Space") spaceHeld = false;
+});
+
+/* ===== Camadas: esboço (embaixo) e arte-final (em cima) ===== */
+// a tela ativa é sempre #draw; a outra camada fica guardada em #other
+const other = $("other");
+const o = other.getContext("2d");
+let active = "sketch";
+let parked = { undo: [], redo: [] };
+
+function stack() {
+  const top = active === "ink";
+  cv.style.zIndex = st.style.zIndex = top ? 3 : 1;
+  other.style.zIndex = top ? 1 : 3;
+  for (const b of document.querySelectorAll("[data-layer]")) {
+    b.setAttribute("aria-pressed", b.dataset.layer === active);
+  }
+}
+function setLayer(name) {
+  if (name === active || pid !== null) return;
+  const mine = makeCanvas(1600, 1200);
+  mine.getContext("2d").drawImage(cv, 0, 0);
+  c.clearRect(0, 0, 1600, 1200);
+  c.drawImage(other, 0, 0);
+  o.clearRect(0, 0, 1600, 1200);
+  o.drawImage(mine, 0, 0);
+  [undo, redo, parked] = [parked.undo, parked.redo, { undo, redo }];
+  active = name;
+  stack();
+  autosave();
+}
+function flatten() {
+  const out = makeCanvas(1600, 1200);
+  const g = out.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, 1600, 1200);
+  const layers = active === "ink" ? [other, cv] : [cv, other];
+  if (other.hidden) layers.splice(layers.indexOf(other), 1);
+  layers.forEach((layer) => g.drawImage(layer, 0, 0));
+  return out;
+}
+$("save").onclick = () =>
+  flatten().toBlob((blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "my-drawing.png";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+// apaga as duas camadas; cada uma tem o seu desfazer
+$("clear").onclick = () => {
+  undo.push(snap());
+  redo = [];
+  parked.undo.push(o.getImageData(0, 0, 1600, 1200));
+  parked.redo = [];
+  c.clearRect(0, 0, 1600, 1200);
+  o.clearRect(0, 0, 1600, 1200);
+  autosave();
+};
+$("viewbar").onclick = (e) => {
+  const { cam: action, layer } = e.target.dataset;
+  if (action) camDo(action);
+  if (layer) setLayer(layer);
+  if (e.target.id === "hideother") {
+    other.hidden = !other.hidden;
+    e.target.setAttribute("aria-pressed", other.hidden);
+  }
+};
+stack();
+
+/* ===== Salvamento automático (IndexedDB) ===== */
+const database = new Promise((resolve, reject) => {
+  const request = indexedDB.open("quiet-practice", 1);
+  request.onupgradeneeded = () => request.result.createObjectStore("drawing");
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+let saveTimer;
+let restored = false;
+const toBlob = (canvas) => new Promise((done) => canvas.toBlob(done));
+async function saveNow() {
+  if (!restored) return;
+  const [mine, theirs] = await Promise.all([toBlob(cv), toBlob(other)]);
+  const db = await database;
+  db.transaction("drawing", "readwrite")
+    .objectStore("drawing")
+    .put({ active, mine, theirs }, "last");
+}
+function autosave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => saveNow().catch(() => {}), 800);
+}
+(async () => {
+  try {
+    const db = await database;
+    const data = await new Promise((done) => {
+      const request = db
+        .transaction("drawing")
+        .objectStore("drawing")
+        .get("last");
+      request.onsuccess = () => done(request.result);
+    });
+    if (data) {
+      const [mine, theirs] = await Promise.all(
+        [data.mine, data.theirs].map((blob) => createImageBitmap(blob)),
+      );
+      active = data.active;
+      c.drawImage(mine, 0, 0);
+      o.drawImage(theirs, 0, 0);
+      stack();
+    }
+  } catch {}
+  restored = true;
+})();
+["undo", "redo"].forEach((id) => $(id).addEventListener("click", autosave));
+addEventListener("visibilitychange", () => saveNow().catch(() => {}));
+
+/* ===== Calendário de prática ===== */
+const dayKey = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+function practicedDays() {
+  try {
+    return new Set(JSON.parse(store("days")) || []);
+  } catch {
+    return new Set();
+  }
+}
+cv.addEventListener("pointerup", () => {
+  if (brush === "contagotas") return;
+  autosave();
+  const days = practicedDays();
+  days.add(dayKey(new Date()));
+  store("days", JSON.stringify([...days]));
+});
+function showCalendar() {
+  const days = practicedDays();
+  const back = (n) => {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    return d;
+  };
+  let streak = 0;
+  let n = days.has(dayKey(back(0))) ? 0 : 1; // hoje ainda pode contar
+  while (days.has(dayKey(back(n + streak)))) streak++;
+  $("streaktext").textContent =
+    `${streak} day${streak === 1 ? "" : "s"} in a row`;
+  const total = 28 + new Date().getDay() + 1; // começa num domingo
+  $("cells").replaceChildren(
+    ...Array.from({ length: total }, (_, i) => {
+      const date = back(total - 1 - i);
+      const cell = document.createElement("span");
+      cell.textContent = date.getDate();
+      cell.className = days.has(dayKey(date)) ? "done" : "";
+      cell.title = date.toLocaleDateString("en");
+      return cell;
+    }),
+  );
+  $("calendar").showModal();
+}
+$("streakbtn").onclick = showCalendar;
+$("calclose").onclick = () => $("calendar").close();
+
+/* ===== Sessão guiada ===== */
+const plans = {
+  quick: [...Array(5).fill(30), ...Array(3).fill(60), 300],
+  classic: [...Array(10).fill(30), ...Array(5).fill(60), 600],
+};
+let session = null;
+function runStep() {
+  stopClock();
+  $("clock").classList.remove("done");
+  remaining = session.steps[session.i];
+  paintClock();
+  $("sessionbtn").textContent = `Stop ${session.i + 1}/${session.steps.length}`;
+  $("startbtn").click();
+}
+function endSession(text = "Session") {
+  session = null;
+  $("sessionbtn").textContent = text;
+}
+async function advanceSession() {
+  if (++session.i >= session.steps.length) return endSession("Done! Again?");
+  if ($("autoclear").checked) $("clear").click();
+  const current_ = session;
+  if (category) await nextRef();
+  else if (refs.length > 1) showRef((current + 1) % refs.length);
+  if (session === current_) runStep();
+}
+$("sessionbtn").onclick = () => {
+  if (session) {
+    endSession();
+    return resetClock();
+  }
+  session = { steps: plans[$("plan").value], i: 0 };
+  runStep();
+};
+$("resetbtn").addEventListener("click", () => endSession());
+
+/* ===== Modo foco ===== */
+let focusMode = false;
+$("focusbtn").onclick = () => {
+  focusMode = !focusMode;
+  $("focusbtn").setAttribute("aria-pressed", focusMode);
+  if (focusMode) document.body.classList.add("hush");
+};
+cv.addEventListener("pointerdown", () => {
+  if (focusMode) document.body.classList.add("hush");
+});
+// encostar no topo (ou Esc) mostra as barras de novo
+addEventListener("pointermove", (e) => {
+  if (e.clientY < 14 && pid === null) document.body.classList.remove("hush");
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") document.body.classList.remove("hush");
+});
+
+/* ===== Sua própria pasta de referências ===== */
+let localRefs = [];
+let localIndex = 0;
+$("folder").onchange = (e) => {
+  const files = [...e.target.files].filter((f) => f.type.startsWith("image/"));
+  e.target.value = "";
+  if (!files.length) return status("No images found in that folder.");
+  localRefs = shuffle(files).map((f) => ({
+    src: URL.createObjectURL(f),
+    credit: f.name,
+  }));
+  localIndex = 0;
+  chooseCategory("local");
+};
+document.querySelectorAll(".pickfolder").forEach((b) => {
+  b.onclick = () => $("folder").click();
+});
+
+/* ===== Novos atalhos ===== */
+Object.entries({
+  espelhar: ["Mirror canvas", "f", () => camDo("mirror")],
+  zoomin: ["Zoom in", "=", () => camDo("in")],
+  zoomout: ["Zoom out", "-", () => camDo("out")],
+  giraresq: ["Rotate left", "q", () => camDo("left")],
+  girardir: ["Rotate right", "w", () => camDo("right")],
+  vista: ["Reset view", "0", () => camDo("reset")],
+  camada: [
+    "Switch layer",
+    "l",
+    () => setLayer(active === "ink" ? "sketch" : "ink"),
+  ],
+  foco: ["Focus mode", "x", () => $("focusbtn").click()],
+}).forEach(([id, action]) => {
+  actions[id] = action;
+  if (keys[id] === undefined) {
+    keys[id] = Object.values(keys).includes(action[1]) ? "" : action[1];
+  }
+});
