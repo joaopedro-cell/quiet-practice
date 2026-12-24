@@ -82,8 +82,6 @@ const opts = {
 };
 const makeCanvas = (w, h) =>
   Object.assign(document.createElement("canvas"), { width: w, height: h });
-const raw = makeCanvas(1600, 1200); // traço antes da textura
-const rx = raw.getContext("2d");
 const tip = makeCanvas(256, 256);
 
 function makeTip() {
@@ -103,14 +101,14 @@ function makeTip() {
 
 function dab(x, y, width) {
   const erasing = brush === "borracha";
-  const t = erasing ? c : rx;
+  const t = erasing ? c : s;
   t.save();
   if (erasing) {
     t.globalCompositeOperation = "destination-out";
-    t.globalAlpha = $("op").value / 100;
+    t.globalAlpha = strokeOpacity;
   } else if (brush === "spray") t.globalAlpha = 0.06;
   else if (brush === "macio") t.globalAlpha = 0.14;
-  t.globalAlpha *= $("flow").value / 100;
+  t.globalAlpha *= strokeFlow;
   t.translate(x, y);
   if (brush === "marcador") {
     // ponta chanfrada
@@ -143,12 +141,6 @@ function curve(from, control, to) {
   travelled = length - (d - gap);
 }
 
-function renderStroke() {
-  if (brush === "borracha") return;
-  s.clearRect(0, 0, 1600, 1200);
-  s.drawImage(raw, 0, 0);
-}
-
 function addPoint(point) {
   // estabilizador: o traço persegue o cursor
   const follow = 1 - ((opts[brush].smoothing ?? 0) / 100) * 0.85;
@@ -170,7 +162,30 @@ function addPoint(point) {
   mid = middle;
 }
 
-const snap = () => c.getImageData(0, 0, 1600, 1200);
+// o estado para o desfazer é copiado com o navegador ocioso,
+// para não atrasar o início do traço seguinte
+let ready_ = null;
+let idle = 0;
+let strokeOpacity = 1;
+let strokeFlow = 1;
+const whenIdle = window.requestIdleCallback || ((fn) => setTimeout(fn, 60));
+const snap = () => c.getImageData(0, 0, cv.width, cv.height);
+function changed() {
+  ready_ = null;
+  clearTimeout(idle);
+  idle = setTimeout(
+    () => whenIdle(() => pid === null && (ready_ = snap())),
+    150,
+  );
+}
+function pushUndo() {
+  undo.push(ready_ || snap());
+  ready_ = null;
+  redo = [];
+  // limita a memória do histórico (~120 MB)
+  const max = Math.max(4, Math.floor(120e6 / (cv.width * cv.height * 4)));
+  while (undo.length > max) undo.shift();
+}
 const alpha = () => ($("op").value / 100) * (brush === "marcador" ? 0.6 : 1);
 cv.onpointerdown = (e) => {
   $("brushmenu").hidden = true;
@@ -182,9 +197,9 @@ cv.onpointerdown = (e) => {
   if (pid !== null || e.button) return;
   pid = e.pointerId;
   cv.setPointerCapture(pid);
-  undo.push(snap());
-  if (undo.length > 15) undo.shift();
-  redo = [];
+  pushUndo();
+  strokeOpacity = $("op").value / 100;
+  strokeFlow = $("flow").value / 100;
   st.style.opacity = alpha();
   makeTip();
   penPressure = 0.1;
@@ -192,41 +207,36 @@ cv.onpointerdown = (e) => {
   travelled = 0;
   speedWidth = 1;
   dab(prev.x, prev.y, Math.max(1, $("size").value * prev.p));
-  renderStroke();
 };
 cv.onpointermove = (e) => {
   if (e.pointerId !== pid) return;
   const list = e.getCoalescedEvents?.();
   (list?.length ? list : [e]).forEach((ev) => addPoint(pos(ev)));
-  renderStroke();
 };
 cv.onpointerup = cv.onpointercancel = (e) => {
   if (e.pointerId !== pid) return;
   curve(mid, prev, pos(e)); // termina onde o cursor soltou
-  renderStroke();
   pid = null;
   if (brush !== "borracha") {
     c.globalAlpha = alpha();
     c.drawImage(st, 0, 0);
     c.globalAlpha = 1;
-    s.clearRect(0, 0, 1600, 1200);
-    rx.clearRect(0, 0, 1600, 1200);
+    s.clearRect(0, 0, cv.width, cv.height);
   }
+  changed();
 };
 function step(from, to) {
-  if (pid === null && from.length) {
-    to.push(snap());
-    c.putImageData(from.pop(), 0, 0);
+  if (pid !== null || !from.length) return;
+  to.push(snap());
+  const image = from.pop();
+  if (image.width !== cv.width || image.height !== cv.height) {
+    setSize(image.width, image.height);
   }
+  c.putImageData(image, 0, 0);
+  changed();
 }
 $("undo").onclick = () => step(undo, redo);
 $("redo").onclick = () => step(redo, undo);
-$("clear").onclick = () => {
-  undo.push(snap());
-  if (undo.length > 15) undo.shift();
-  redo = [];
-  c.clearRect(0, 0, 1600, 1200);
-};
 $("gridbtn").onclick = (e) =>
   e.target.setAttribute(
     "aria-pressed",
@@ -423,22 +433,6 @@ addEventListener("keydown", (e) => {
 });
 
 /* ===== Salvar PNG ===== */
-$("save").onclick = () => {
-  const o = document.createElement("canvas");
-  o.width = 1600;
-  o.height = 1200;
-  const x = o.getContext("2d");
-  x.fillStyle = "#fff";
-  x.fillRect(0, 0, 1600, 1200);
-  x.drawImage(cv, 0, 0);
-  o.toBlob((blob) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "my-drawing.png";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  });
-};
 
 /* ===== Cores (HSB) ===== */
 let hsv = [0, 0, 11];
@@ -687,9 +681,9 @@ function updateCursor() {
   el.hidden = !cursorPos || brush === "contagotas";
   cv.style.cursor = brush === "contagotas" ? "crosshair" : "none";
   if (el.hidden) return;
-  el.style.left = cursorPos.x / 16 + "%";
-  el.style.top = cursorPos.y / 12 + "%";
-  el.style.width = $("size").value / 16 + "%";
+  el.style.left = (cursorPos.x / cv.width) * 100 + "%";
+  el.style.top = (cursorPos.y / cv.height) * 100 + "%";
+  el.style.width = ($("size").value / cv.width) * 100 + "%";
 }
 ["pointermove", "pointerdown"].forEach((type) => {
   cv.addEventListener(type, (e) => {
@@ -1365,20 +1359,35 @@ const cam = { z: 1, x: 0, y: 0, a: 0, flip: 1 };
 let spaceHeld = false;
 let panFrom = null;
 
+let measured = null;
+function measure() {
+  if (!measured) {
+    const box = sheet.getBoundingClientRect();
+    measured = {
+      x: box.left + box.width / 2,
+      y: box.top + box.height / 2,
+      w: sheet.offsetWidth,
+      h: sheet.offsetHeight,
+    };
+    requestAnimationFrame(() => (measured = null));
+  }
+  return measured;
+}
 function applyCam() {
+  measured = null;
   sheet.style.transform = `translate(${cam.x}px,${cam.y}px) rotate(${cam.a}deg) scale(${cam.z * cam.flip},${cam.z})`;
 }
 // converte o ponto da tela do navegador para o desenho
 function toCanvas(e) {
-  const box = sheet.getBoundingClientRect();
-  const dx = e.clientX - (box.left + box.width / 2);
-  const dy = e.clientY - (box.top + box.height / 2);
+  const frame = measure();
+  const dx = e.clientX - frame.x;
+  const dy = e.clientY - frame.y;
   const rad = (-cam.a * Math.PI) / 180;
   const x = (dx * Math.cos(rad) - dy * Math.sin(rad)) / (cam.z * cam.flip);
   const y = (dx * Math.sin(rad) + dy * Math.cos(rad)) / cam.z;
   return {
-    x: (x / sheet.offsetWidth + 0.5) * 1600,
-    y: (y / sheet.offsetHeight + 0.5) * 1200,
+    x: (x / frame.w + 0.5) * cv.width,
+    y: (y / frame.h + 0.5) * cv.height,
   };
 }
 const camActions = {
@@ -1434,42 +1443,59 @@ addEventListener("keyup", (e) => {
   if (e.code === "Space") spaceHeld = false;
 });
 
-/* ===== Camadas: esboço (embaixo) e arte-final (em cima) ===== */
-// a tela ativa é sempre #draw; a outra camada fica guardada em #other
-const other = $("other");
-const o = other.getContext("2d");
-let active = "sketch";
-let parked = { undo: [], redo: [] };
-
-function stack() {
-  const top = active === "ink";
-  cv.style.zIndex = st.style.zIndex = top ? 3 : 1;
-  other.style.zIndex = top ? 1 : 3;
-  for (const b of document.querySelectorAll("[data-layer]")) {
-    b.setAttribute("aria-pressed", b.dataset.layer === active);
+/* ===== Tamanho da tela ===== */
+function setSize(width, height) {
+  cv.width = st.width = width;
+  cv.height = st.height = height;
+  sheet.style.aspectRatio = `${width} / ${height}`;
+  sheet.style.width = `min(100cqw, ${(width / height) * 100}cqh)`;
+  measured = null;
+  const value = `${width}x${height}`;
+  const select = $("canvassize");
+  if (![...select.options].some((o) => o.value === value)) {
+    select.add(new Option(`${width} × ${height}`, value), select.length - 1);
   }
+  select.value = value;
 }
-function setLayer(name) {
-  if (name === active || pid !== null) return;
-  const mine = makeCanvas(1600, 1200);
-  mine.getContext("2d").drawImage(cv, 0, 0);
-  c.clearRect(0, 0, 1600, 1200);
-  c.drawImage(other, 0, 0);
-  o.clearRect(0, 0, 1600, 1200);
-  o.drawImage(mine, 0, 0);
-  [undo, redo, parked] = [parked.undo, parked.redo, { undo, redo }];
-  active = name;
-  stack();
+// muda o tamanho mantendo o desenho inteiro, centralizado
+function resizeCanvas(width, height) {
+  if (pid !== null) return;
+  const old = makeCanvas(cv.width, cv.height);
+  old.getContext("2d").drawImage(cv, 0, 0);
+  pushUndo();
+  setSize(width, height);
+  const scale = Math.min(width / old.width, height / old.height);
+  const w = old.width * scale;
+  const h = old.height * scale;
+  c.drawImage(old, (width - w) / 2, (height - h) / 2, w, h);
+  camDo("reset");
+  changed();
   autosave();
 }
+$("canvassize").onchange = (e) => {
+  if (e.target.value === "custom") {
+    e.target.value = `${cv.width}x${cv.height}`;
+    $("cw").value = cv.width;
+    $("ch").value = cv.height;
+    return $("sizedlg").showModal();
+  }
+  resizeCanvas(...e.target.value.split("x").map(Number));
+  e.target.blur();
+};
+$("sizecancel").onclick = () => $("sizedlg").close();
+$("sizeapply").onclick = () => {
+  const limit = (id) =>
+    Math.max(200, Math.min(4000, Math.round($(id).value) || 200));
+  resizeCanvas(limit("cw"), limit("ch"));
+  $("sizedlg").close();
+};
+
 function flatten() {
-  const out = makeCanvas(1600, 1200);
+  const out = makeCanvas(cv.width, cv.height);
   const g = out.getContext("2d");
   g.fillStyle = "#fff";
-  g.fillRect(0, 0, 1600, 1200);
-  const layers = active === "ink" ? [other, cv] : [cv, other];
-  if (other.hidden) layers.splice(layers.indexOf(other), 1);
-  layers.forEach((layer) => g.drawImage(layer, 0, 0));
+  g.fillRect(0, 0, out.width, out.height);
+  g.drawImage(cv, 0, 0);
   return out;
 }
 $("save").onclick = () =>
@@ -1480,26 +1506,15 @@ $("save").onclick = () =>
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
-// apaga as duas camadas; cada uma tem o seu desfazer
 $("clear").onclick = () => {
-  undo.push(snap());
-  redo = [];
-  parked.undo.push(o.getImageData(0, 0, 1600, 1200));
-  parked.redo = [];
-  c.clearRect(0, 0, 1600, 1200);
-  o.clearRect(0, 0, 1600, 1200);
+  pushUndo();
+  c.clearRect(0, 0, cv.width, cv.height);
+  changed();
   autosave();
 };
 $("viewbar").onclick = (e) => {
-  const { cam: action, layer } = e.target.dataset;
-  if (action) camDo(action);
-  if (layer) setLayer(layer);
-  if (e.target.id === "hideother") {
-    other.hidden = !other.hidden;
-    e.target.setAttribute("aria-pressed", other.hidden);
-  }
+  if (e.target.dataset.cam) camDo(e.target.dataset.cam);
 };
-stack();
 
 /* ===== Salvamento automático (IndexedDB) ===== */
 const database = new Promise((resolve, reject) => {
@@ -1513,15 +1528,19 @@ let restored = false;
 const toBlob = (canvas) => new Promise((done) => canvas.toBlob(done));
 async function saveNow() {
   if (!restored) return;
-  const [mine, theirs] = await Promise.all([toBlob(cv), toBlob(other)]);
+  const image = await toBlob(cv);
   const db = await database;
   db.transaction("drawing", "readwrite")
     .objectStore("drawing")
-    .put({ active, mine, theirs }, "last");
+    .put({ image }, "last");
 }
+// compactar em PNG é pesado: só depois de uma pausa no desenho
 function autosave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => saveNow().catch(() => {}), 800);
+  saveTimer = setTimeout(() => {
+    if (pid !== null) return autosave();
+    whenIdle(() => saveNow().catch(() => {}));
+  }, 2500);
 }
 (async () => {
   try {
@@ -1534,16 +1553,17 @@ function autosave() {
       request.onsuccess = () => done(request.result);
     });
     if (data) {
-      const [mine, theirs] = await Promise.all(
-        [data.mine, data.theirs].map((blob) => createImageBitmap(blob)),
+      // "mine" e "theirs" vêm da versão antiga, com camadas
+      const blobs = data.image ? [data.image] : [data.mine, data.theirs];
+      const images = await Promise.all(
+        blobs.map((blob) => createImageBitmap(blob)),
       );
-      active = data.active;
-      c.drawImage(mine, 0, 0);
-      o.drawImage(theirs, 0, 0);
-      stack();
+      setSize(images[0].width, images[0].height);
+      images.forEach((image) => c.drawImage(image, 0, 0));
     }
   } catch {}
   restored = true;
+  changed();
 })();
 ["undo", "redo"].forEach((id) => $(id).addEventListener("click", autosave));
 addEventListener("visibilitychange", () => saveNow().catch(() => {}));
@@ -1593,10 +1613,31 @@ $("streakbtn").onclick = showCalendar;
 $("calclose").onclick = () => $("calendar").close();
 
 /* ===== Sessão guiada ===== */
-const plans = {
-  quick: [...Array(5).fill(30), ...Array(3).fill(60), 300],
-  classic: [...Array(10).fill(30), ...Array(5).fill(60), 600],
-};
+const defaultPlan = { 30: 5, 60: 3, 180: 2, 300: 1 };
+let plan = { ...defaultPlan };
+try {
+  plan = JSON.parse(store("plan")) || plan;
+} catch {}
+const planSteps = () =>
+  [...document.querySelectorAll("#plan input")].flatMap((input) =>
+    Array(Math.max(0, Math.min(50, Math.floor(input.value) || 0))).fill(
+      +input.dataset.sec,
+    ),
+  );
+function showTotal() {
+  const steps = planSteps();
+  const minutes = Math.round(steps.reduce((a, b) => a + b, 0) / 6) / 10;
+  $("plantotal").textContent = `${steps.length} drawings, ${minutes} min`;
+}
+document.querySelectorAll("#plan input").forEach((input) => {
+  input.value = plan[input.dataset.sec] || 0;
+  input.oninput = () => {
+    plan[input.dataset.sec] = +input.value;
+    store("plan", JSON.stringify(plan));
+    showTotal();
+  };
+});
+showTotal();
 let session = null;
 function runStep() {
   stopClock();
@@ -1606,7 +1647,7 @@ function runStep() {
   $("sessionbtn").textContent = `Stop ${session.i + 1}/${session.steps.length}`;
   $("startbtn").click();
 }
-function endSession(text = "Session") {
+function endSession(text = "Start session") {
   session = null;
   $("sessionbtn").textContent = text;
 }
@@ -1623,7 +1664,9 @@ $("sessionbtn").onclick = () => {
     endSession();
     return resetClock();
   }
-  session = { steps: plans[$("plan").value], i: 0 };
+  const steps = planSteps();
+  if (!steps.length) return endSession("Add drawings in Options");
+  session = { steps, i: 0 };
   runStep();
 };
 $("resetbtn").addEventListener("click", () => endSession());
@@ -1672,11 +1715,6 @@ Object.entries({
   giraresq: ["Rotate left", "q", () => camDo("left")],
   girardir: ["Rotate right", "w", () => camDo("right")],
   vista: ["Reset view", "0", () => camDo("reset")],
-  camada: [
-    "Switch layer",
-    "l",
-    () => setLayer(active === "ink" ? "sketch" : "ink"),
-  ],
   foco: ["Focus mode", "x", () => $("focusbtn").click()],
 }).forEach(([id, action]) => {
   actions[id] = action;
@@ -1684,3 +1722,44 @@ Object.entries({
     keys[id] = Object.values(keys).includes(action[1]) ? "" : action[1];
   }
 });
+
+// fecha Options antes de abrir o calendário ou entrar no modo foco
+["streakbtn", "focusbtn"].forEach((id) => {
+  $(id).addEventListener("click", () => $("keys").close());
+});
+
+/* ===== Arrastar um painel sobre o outro inverte os lados ===== */
+function swapPanels(swapped) {
+  document.body.classList.toggle("swapped", swapped);
+  store("swapped", swapped ? "1" : "0");
+  measured = null;
+}
+document.querySelectorAll(".panelgrip").forEach((grip) => {
+  const own = grip.parentElement;
+  const over = (e) => {
+    const target = document.elementFromPoint(e.clientX, e.clientY);
+    const section = target?.closest("main > section");
+    return section && section !== own ? section : null;
+  };
+  const clean = () =>
+    document
+      .querySelectorAll("main > section")
+      .forEach((s) => s.classList.remove("drop", "dragging"));
+  grip.onpointerdown = (e) => {
+    e.stopPropagation();
+    grip.setPointerCapture(e.pointerId);
+    own.classList.add("dragging");
+  };
+  grip.onpointermove = (e) => {
+    if (!grip.hasPointerCapture(e.pointerId)) return;
+    document
+      .querySelectorAll("main > section")
+      .forEach((s) => s.classList.toggle("drop", s === over(e)));
+  };
+  grip.onpointerup = (e) => {
+    if (over(e)) swapPanels(!document.body.classList.contains("swapped"));
+    clean();
+  };
+  grip.onpointercancel = clean;
+});
+swapPanels(store("swapped") === "1");
