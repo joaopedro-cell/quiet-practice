@@ -493,6 +493,7 @@ function paintPicker() {
   const [H, S, V] = hsv;
   const hex = $("color").value;
   $("colorbtn").style.background = hex;
+  $("railchip").style.background = hex;
   $("wheelbtn").style.setProperty("--c", hex);
   $("hex").value = hex.toUpperCase();
   ranges.forEach((input, i) => {
@@ -1173,7 +1174,7 @@ function placeDock(x, y) {
 }
 let grab = null;
 $("grip").onpointerdown = (e) => {
-  if (e.target.closest("#more, #min")) return;
+  if (e.target.closest("#more, #min, #pin")) return;
   grab = { x: e.clientX - dock.offsetLeft, y: e.clientY - dock.offsetTop };
   $("grip").setPointerCapture(e.pointerId);
 };
@@ -1763,3 +1764,35 @@ document.querySelectorAll(".panelgrip").forEach((grip) => {
   grip.onpointercancel = clean;
 });
 swapPanels(store("swapped") === "1");
+
+/* ===== Sair do modo foco ===== */
+$("focusbtn").addEventListener("click", () => {
+  document.body.classList.toggle("focus", focusMode);
+  if (!focusMode) document.body.classList.remove("hush");
+});
+$("exitfocus").onclick = () => $("focusbtn").click();
+
+/* ===== Cores encaixadas na esquerda ===== */
+function dockColors(docked) {
+  const sliders = $("sliders");
+  if (docked) $("raildock").append(sliders);
+  else dock.insertBefore(sliders, $("colors"));
+  $("raildock").hidden = !docked;
+  document.body.classList.toggle("coldock", docked);
+  showDock(!docked);
+  if (!docked) minimizeDock(false);
+  store("cor-docked", docked ? "1" : "0");
+  measured = null;
+}
+$("pin").onclick = () => dockColors(true);
+$("undock").onclick = () => dockColors(false);
+// soltar o painel na borda esquerda também encaixa
+$("grip").addEventListener("pointerup", (e) => {
+  if (e.clientX < 60 && !e.target.closest("button:not(#colorbtn)")) {
+    dockColors(true);
+  }
+});
+$("wheelbtn").addEventListener("click", () => {
+  if (document.body.classList.contains("coldock")) dockColors(false);
+});
+if (store("cor-docked") === "1") dockColors(true);

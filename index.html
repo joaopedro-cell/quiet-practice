@@ -57,6 +57,7 @@
         <button id="gridbtn" aria-pressed="false">Grid</button>
         <button id="save">Save PNG</button>
         <button id="dockbtn" hidden aria-pressed="true">Colors</button>
+        <button id="focusbtn" aria-pressed="false">Focus</button>
         <button id="keysbtn">Options</button>
       </div>
       <div class="g" id="timer">
@@ -81,6 +82,18 @@
         <button data-b="borracha">Eraser</button>
         <button data-b="contagotas">Eyedropper</button>
         <button id="wheelbtn" aria-label="Color wheel"><span></span></button>
+      </div>
+      <div id="raildock" hidden>
+        <div id="railtop">
+          <span id="railchip" title="Current color"></span
+          ><button
+            id="undock"
+            title="Float the color panel"
+            aria-label="Float the color panel"
+          >
+            ⇱
+          </button>
+        </div>
       </div>
     </aside>
     <div id="brushmenu" hidden>
@@ -194,10 +207,18 @@
       </section>
     </main>
     <input id="file" type="file" accept="image/*" hidden />
+    <button id="exitfocus">× Exit focus</button>
     <aside id="dock" aria-label="Colors">
       <div id="grip" title="Drag to move">
         <button id="colorbtn" tabindex="-1" aria-label="Current color"></button>
         <span>Colors</span>
+        <button
+          id="pin"
+          title="Attach to the left"
+          aria-label="Attach to the left"
+        >
+          ⇤
+        </button>
         <button id="min" title="Minimize" aria-label="Minimize color picker">
           −
         </button>
@@ -266,7 +287,6 @@
         <p class="group">View</p>
         <div id="quick">
           <button id="themebtn">Dark mode</button>
-          <button id="focusbtn" aria-pressed="false">Focus</button>
           <button id="streakbtn">Streak</button>
         </div>
         <p class="group">Practice</p>

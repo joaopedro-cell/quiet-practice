@@ -1366,3 +1366,99 @@ dialog {
 #ref::before {
   content: none;
 }
+
+/* Cores encaixadas */
+#raildock {
+  width: 96px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+#railtop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+#railchip {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 2px 8px #0004;
+}
+#undock {
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+}
+#raildock #sliders label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin-top: 10px;
+  padding: 0 4px;
+  font-size: 0;
+}
+#raildock #sliders label::before {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+#raildock #sliders label:nth-child(1)::before {
+  content: "H";
+}
+#raildock #sliders label:nth-child(2)::before {
+  content: "S";
+}
+#raildock #sliders label:nth-child(3)::before {
+  content: "B";
+}
+#raildock #sliders output {
+  display: block;
+  font-size: 10px;
+  text-align: right;
+}
+#raildock #sliders input {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+body.coldock #rail {
+  align-items: center;
+}
+body.coldock #brushmenu {
+  left: 132px;
+}
+/* sair do foco */
+#exitfocus {
+  display: none;
+  position: fixed;
+  z-index: 9;
+  top: 20px;
+  left: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+body.focus.hush #exitfocus {
+  display: inline-flex;
+}
+@media (max-width: 700px) {
+  #raildock {
+    width: 140px;
+    margin: 0 0 0 10px;
+    padding: 0 0 0 10px;
+    border: 0;
+    border-left: 1px solid var(--line);
+  }
+}
+
+#raildock #sliders label::before {
+  grid-area: 1 / 1;
+}
+#raildock #sliders output {
+  grid-area: 1 / 2;
+}
+#raildock #sliders input {
+  grid-row: 2;
+}
